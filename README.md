@@ -193,7 +193,7 @@ Open your browser and navigate to:
 | :--- | :--- | :--- |
 | `GET` | `/api/health` | Health check & SQLite database connectivity |
 | `GET` | `/api/status` | System state: hardware status, active mode, AI, KPIs |
-| `POST`| `/api/readings` | Ingests sensor reading (`{"temperature": X, "humidity": Y, "source": "HARDWARE"}`) |
+| `POST`| `/api/readings` | Ingests sensor reading (`{"temperature": X, "humidity": Y, "source": "HARDWARE"}` or `{"encrypted_payload": "enc:v1:..."}`) |
 | `GET` | `/api/readings` | Retrieves historical readings (supports `limit`, `offset`, `source`, `anomalies_only`) |
 | `GET` | `/api/readings/latest` | Retrieves the most recent single sensor observation |
 | `GET` | `/api/alerts` | Lists SCADA alarms (supports `severity` and `status` filters) |
@@ -213,7 +213,26 @@ For the full breakdown of how humidity, temperature, and dynamic rate-of-change 
 
 ---
 
-## 10. Automated Test Suite
+## 10. Data Encryption & Security (AES-256-GCM)
+
+ThermoGuard AI protects sensitive operational data both **at rest** and **in transit** using **AES-256-GCM** (Authenticated Encryption with Associated Data via [`backend/crypto.py`](backend/crypto.py)):
+
+- **What Is Encrypted:**
+  - **At Rest (SQLite):** `alerts.message` (diagnostic messages & anomaly explanations) and `system_events.description` (operator & system audit logs) are encrypted before storage and transparently decrypted when queried. Numeric telemetry (`readings.temperature`, `readings.humidity`) remains indexed in SQLite to preserve fast SQL aggregations (`MIN`, `MAX`, `AVG`).
+  - **In Transit (`POST /api/readings`):** Accepts optional AES-256-GCM encrypted payloads (`{"encrypted_payload": "enc:v1:..."}`) for secure LAN HTTP ingestion, while remaining backward-compatible with standard JSON payloads.
+- **Cryptographic Details:**
+  - **Cipher:** `AES-256-GCM` with a 256-bit key derived via `SHA-256` from `THERMOGUARD_ENCRYPTION_KEY` (falling back to `SECRET_KEY` or a local dev default if unset).
+  - **Nonce & Integrity:** Random 96-bit (`12`-byte) nonce per encryption + 128-bit GCM authentication tag to detect tampering or wrong-key decryption.
+  - **Envelope Format:** `enc:v1:<urlsafe_base64(nonce + ciphertext + tag)>` (legacy unencrypted rows are passed through untouched).
+- **Production Configuration:**
+  Set a strong passphrase in `.env` or your cloud environment variables:
+  ```env
+  THERMOGUARD_ENCRYPTION_KEY=your-strong-aes256-passphrase-here
+  ```
+
+---
+
+## 11. Automated Test Suite
 
 ThermoGuard AI includes an automated unit and integration test suite:
 
@@ -226,6 +245,7 @@ python -m unittest discover tests
 - [`tests/test_api.py`](tests/test_api.py): REST endpoint contracts, payload validation, status codes, CSV export.
 - [`tests/test_ai.py`](tests/test_ai.py): Model serialization, feature engineering, normal prediction, anomaly sensitivity.
 - [`tests/test_frontend.py`](tests/test_frontend.py): Web server asset delivery, 4 streamlined SPA views, CSS/JS bundling.
+- [`tests/test_crypto.py`](tests/test_crypto.py): AES-256-GCM encryption/decryption, tamper detection, SQLite at-rest encryption, and encrypted API ingestion.
 
 ## 📜 License
 MIT License. Created by [Youssef Majbri](https://github.com/YoussefM-AI).

@@ -8,6 +8,8 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from backend.crypto import decrypt_text, encrypt_text
+
 # Retain existing data if present, otherwise default to thermoguard.db
 _LEGACY_DB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "cabinetsense.db")
 _NEW_DB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "thermoguard.db")
@@ -315,12 +317,13 @@ def insert_alert(
 
     conn = get_db_connection(db_path)
     cur = conn.cursor()
+    encrypted_message = encrypt_text(message)
     cur.execute(
         """
         INSERT INTO alerts (timestamp, severity, message, temperature, humidity, anomaly_score, status)
         VALUES (?, ?, ?, ?, ?, ?, ?)
     """,
-        (timestamp, severity, message, temperature, humidity, anomaly_score, status),
+        (timestamp, severity, encrypted_message, temperature, humidity, anomaly_score, status),
     )
     alert_id = cur.lastrowid
 
@@ -330,7 +333,7 @@ def insert_alert(
         INSERT INTO system_events (timestamp, event_type, description, source)
         VALUES (?, ?, ?, ?)
     """,
-        (timestamp, f"ALERT_{severity}", message, "ALERT_ENGINE"),
+        (timestamp, f"ALERT_{severity}", encrypted_message, "ALERT_ENGINE"),
     )
 
     conn.commit()
@@ -373,7 +376,12 @@ def get_alerts(
     cur.execute(query, params)
     rows = cur.fetchall()
     conn.close()
-    return [dict(r) for r in rows]
+    alerts = []
+    for r in rows:
+        item = dict(r)
+        item["message"] = decrypt_text(item["message"])
+        alerts.append(item)
+    return alerts
 
 
 def acknowledge_alert(alert_id: int, db_path: str | None = None) -> bool:
@@ -391,7 +399,7 @@ def acknowledge_alert(alert_id: int, db_path: str | None = None) -> bool:
             INSERT INTO system_events (timestamp, event_type, description, source)
             VALUES (?, 'ALERT_ACKNOWLEDGED', ?, 'USER')
         """,
-            (ts, f"Alert #{alert_id} acknowledged"),
+            (ts, encrypt_text(f"Alert #{alert_id} acknowledged")),
         )
     conn.commit()
     conn.close()
@@ -414,7 +422,7 @@ def acknowledge_all_alerts(db_path: str | None = None) -> int:
             INSERT INTO system_events (timestamp, event_type, description, source)
             VALUES (?, 'ALERTS_BULK_ACKNOWLEDGED', ?, 'USER')
         """,
-            (ts, f"Bulk acknowledged {count} unresolved alerts"),
+            (ts, encrypt_text(f"Bulk acknowledged {count} unresolved alerts")),
         )
     conn.commit()
     conn.close()
@@ -438,7 +446,7 @@ def insert_system_event(event_type: str, description: str, source: str = "SYSTEM
         INSERT INTO system_events (timestamp, event_type, description, source)
         VALUES (?, ?, ?, ?)
     """,
-        (ts, event_type, description, source),
+        (ts, event_type, encrypt_text(description), source),
     )
     conn.commit()
     conn.close()
@@ -453,7 +461,12 @@ def get_system_events(limit: int = 50, db_path: str | None = None) -> list[dict[
     cur.execute("SELECT * FROM system_events ORDER BY id DESC LIMIT ?", (max(1, min(limit, 200)),))
     rows = cur.fetchall()
     conn.close()
-    return [dict(r) for r in rows]
+    events = []
+    for r in rows:
+        item = dict(r)
+        item["description"] = decrypt_text(item["description"])
+        events.append(item)
+    return events
 
 
 def get_analytics_summary(hours: float | None = None, db_path: str | None = None) -> dict[str, Any]:

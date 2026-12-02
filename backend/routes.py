@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from flask import Blueprint, Response, jsonify, request
 
 from ai.predict import get_model_info
+from backend.crypto import decrypt_json
 from backend.database import (
     acknowledge_alert,
     acknowledge_all_alerts,
@@ -120,6 +121,12 @@ def post_reading():
         return jsonify({"error": "Content-Type must be application/json"}), 415
 
     payload = request.get_json(silent=True)
+    if isinstance(payload, dict) and "encrypted_payload" in payload:
+        try:
+            payload = decrypt_json(payload["encrypted_payload"])
+        except (ValueError, TypeError) as exc:
+            return jsonify({"error": "Decryption failed", "details": str(exc)}), 400
+
     is_valid, error_msg, valid_data = validate_telemetry_payload(payload)
     if not is_valid:
         return jsonify({"error": "Validation failed", "details": error_msg}), 400
